@@ -2,22 +2,21 @@
 
 import { cn } from "@/lib/utils";
 import { useEffect, useRef, useState } from "react";
-import { type CoreMessage } from "ai";
 import { BsNvidia } from "react-icons/bs";
 import ChatInput from "./chat-input";
-import { readStreamableValue } from "ai/rsc";
 import { FaUserAstronaut } from "react-icons/fa6";
 import { IoLogoVercel } from "react-icons/io5";
-import { continueConversation } from "../app/actions";
 import { toast } from "sonner";
 import remarkGfm from "remark-gfm";
 import { MemoizedReactMarkdown } from "./markdown";
 
-export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+type ChatMessage = {
+  role: "user" | "assistant";
+  content: string;
+};
 
 export default function Chat() {
-  const [messages, setMessages] = useState<CoreMessage[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [model, setModel] = useState("google/gemma-2-9b-it");
   const messageEndRef = useRef<HTMLDivElement>(null);
@@ -31,7 +30,7 @@ export default function Chat() {
     e.preventDefault();
     if (input.trim().length === 0) return;
 
-    const newMessages: CoreMessage[] = [
+    const newMessages: ChatMessage[] = [
       ...messages,
       { content: input, role: "user" },
     ];
@@ -40,15 +39,27 @@ export default function Chat() {
     setInput("");
 
     try {
-      const result = await continueConversation(newMessages, model);
+      const response = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: newMessages, model }),
+      });
 
-      for await (const content of readStreamableValue(result)) {
+      if (!response.ok || !response.body) {
+        throw new Error((await response.text()) || "Request failed");
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let assistant = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        assistant += decoder.decode(value, { stream: true });
         setMessages([
           ...newMessages,
-          {
-            role: "assistant",
-            content: content as string,
-          },
+          { role: "assistant", content: assistant },
         ]);
       }
     } catch (error) {
